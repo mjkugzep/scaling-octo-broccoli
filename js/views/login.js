@@ -132,7 +132,7 @@ export async function renderLoginView(root, ctx, onVerified) {
     return;
   }
 
-  const qrSvg = enrollData.totp?.qr_code || "";
+  const qrRaw = enrollData.totp?.qr_code || "";
   const secret = enrollData.totp?.secret || "";
 
   root.innerHTML = `
@@ -140,7 +140,7 @@ export async function renderLoginView(root, ctx, onVerified) {
       <div class="auth-card">
         <h2 class="page-title">Set Up Authenticator App</h2>
         <p class="page-subtitle">MFA is mandatory to view portfolio data. Scan this QR code in Google Authenticator, 1Password, or Authy.</p>
-        <div class="qr-box">${qrSvg.startsWith("data:") ? `<img src="${qrSvg}" alt="TOTP QR Code" width="180" height="180" />` : qrSvg}</div>
+        <div class="qr-box"><img id="mfa-qr-img" alt="TOTP QR Code" width="200" height="200" style="display:block;width:200px;height:200px;" /></div>
         <div class="field">
           <label>Manual Setup Secret</label>
           <input class="input mono" type="text" readonly value="${escapeHtml(secret)}" />
@@ -155,6 +155,14 @@ export async function renderLoginView(root, ctx, onVerified) {
         </form>
       </div>
     </div>`;
+
+  const qrImg = root.querySelector("#mfa-qr-img");
+  if (qrImg && qrRaw) {
+    const svgMatch = qrRaw.match(/<svg[\s\S]*<\/svg>/i);
+    qrImg.src = svgMatch
+      ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgMatch[0])}`
+      : qrRaw;
+  }
 
   root.querySelector("#mfa-enroll-form").addEventListener("submit", async (e) => {
     e.preventDefault();
