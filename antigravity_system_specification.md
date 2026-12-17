@@ -136,13 +136,20 @@ CREATE TABLE transactions (
   instrument_id UUID NOT NULL REFERENCES instruments(id) ON DELETE RESTRICT,
   tx_date DATE NOT NULL,
   tx_type tx_type NOT NULL,
+  -- Sign convention: BUY/DEPOSIT/TRANSFER_IN/DIVIDEND/INTEREST > 0;
+  -- SELL/WITHDRAWAL/TRANSFER_OUT/FEE < 0; OPENING_BALANCE/VALUATION_ADJ may be +/- (e.g. negative mortgage balance).
   quantity NUMERIC(18,6) NOT NULL,
   unit_price_gbp NUMERIC(18,6) NOT NULL,
   fees_gbp NUMERIC(14,2) NOT NULL DEFAULT 0,
   total_gbp NUMERIC(18,2) GENERATED ALWAYS AS ((quantity * unit_price_gbp) + fees_gbp) STORED,
   notes TEXT,
   created_by UUID REFERENCES auth.users(id),
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT chk_tx_quantity_sign CHECK (
+    (tx_type IN ('BUY', 'DEPOSIT', 'TRANSFER_IN', 'DIVIDEND', 'INTEREST') AND quantity >= 0)
+    OR (tx_type IN ('SELL', 'WITHDRAWAL', 'TRANSFER_OUT', 'FEE') AND quantity <= 0)
+    OR (tx_type IN ('OPENING_BALANCE', 'VALUATION_ADJ'))
+  )
 );
 CREATE INDEX idx_transactions_acct_inst ON transactions (account_id, instrument_id, tx_date);
 
@@ -161,13 +168,22 @@ CREATE TABLE spending_scenarios (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   name TEXT NOT NULL,
   is_default BOOLEAN NOT NULL DEFAULT false,
-  horizon_years INT NOT NULL DEFAULT 40,
+  current_age NUMERIC(4,1) NOT NULL DEFAULT 48.0,
+  pension_access_age INT NOT NULL DEFAULT 58,
+  horizon_years INT NOT NULL DEFAULT 42,
   expected_real_return_pct NUMERIC(5,2) NOT NULL DEFAULT 3.50,
   inflation_pct NUMERIC(5,2) NOT NULL DEFAULT 2.50,
   base_annual_spend_gbp NUMERIC(14,2) NOT NULL DEFAULT 60000.00,
+  non_discretionary_spend_gbp NUMERIC(14,2) NOT NULL DEFAULT 40000.00,
+  taper_start_age INT NOT NULL DEFAULT 65,
+  discretionary_taper_pct NUMERIC(5,2) NOT NULL DEFAULT 1.50,
+  discretionary_floor_pct NUMERIC(5,2) NOT NULL DEFAULT 50.00,
+  pension_tax_rate_pct NUMERIC(5,2) NOT NULL DEFAULT 15.00,
   cashflow_events JSONB NOT NULL DEFAULT '[]'::jsonb,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+CREATE UNIQUE INDEX idx_spending_scenarios_single_default
+  ON spending_scenarios (is_default) WHERE is_default = true;
 ```
 
 ### `supabase/migrations/002_views.sql`
@@ -175,9 +191,9 @@ CREATE TABLE spending_scenarios (
 Create `v_current_holdings` with `WITH (security_invoker = true)`:
 
 * Aggregate `SUM(quantity)` per `(account_id, instrument_id)` from `transactions` where `ABS(SUM(quantity)) > 0.000001`.
-* Join `accounts`, `pots`, `instruments`, and lateral latest row from `instrument_prices`.
+* Join `accounts` (`pot_id`, `broker`, `holder_code`, `account_ref`, `wrapper`), `pots` (`name`, `pot_group`, `include_in_household_allocation`, `include_in_spending_pool`), `instruments` (`ticker`, `isin`, `name`, `instrument_type`, `asset_class`, `pricing_cadence`, `price_scale`, `manual_price_override`, `manual_override_at`), and lateral latest row from `instrument_prices`.
 * Compute:
-  * `effective_price_gbp = COALESCE(i.manual_price_override, lp.price_gbp, 1.0)`
+  * `effective_price_gbp = COALESCE(i.manual_price_override, lp.price_gbp, 1.0)` *(CASH, PROPERTY, and negative-quantity MORTGAGE rows default cleanly to `1.0`)*
   * `market_value_gbp = total_quantity * effective_price_gbp`
   * `daily_change_gbp = market_value_gbp * COALESCE(lp.daily_change_pct, 0) / 100.0`
   * `is_override_active = (i.manual_price_override IS NOT NULL)`
@@ -192,15 +208,16 @@ Create `v_current_holdings` with `WITH (security_invoker = true)`:
   * `is_household_member()`: `is_mfa_verified()` AND `user_profiles.role IN ('admin', 'household_viewer')`.
   * `has_pot_access(p_pot_id UUID)`: `is_household_member()` OR (`is_mfa_verified()` AND exists in `user_pot_access`).
 * Policies:
-  * `user_profiles`: `SELECT` own row or `is_admin()`; write `is_admin()`.
-  * `pots`, `accounts`, `transactions`: `SELECT` via `has_pot_access(pot_id)`; write `is_admin()`.
+  * `user_profiles`, `user_pot_access`: `SELECT` own rows (`user_id = auth.uid()`) or `is_admin()`; write `is_admin()`.
+  * `pots`, `accounts`: `SELECT` via `has_pot_access(id)` / `has_pot_access(pot_id)`; write `is_admin()`.
+  * `transactions`: `SELECT` via `EXISTS (SELECT 1 FROM accounts a WHERE a.id = transactions.account_id AND has_pot_access(a.pot_id))`; write `is_admin()`.
   * `instruments`, `instrument_prices`, `yield_curve_cache`: `SELECT` if `is_mfa_verified()`; write `is_admin()` *(Edge Function uses Service Role key, bypassing RLS)*.
   * `allocation_targets`, `spending_scenarios`: `SELECT` via `is_household_member()`; write `is_admin()`.
 
 ### `supabase/migrations/004_cron_jobs.sql`
 
 * Enable `pg_cron` and `pg_net` extensions if not enabled.
-* Schedule `sync-market-prices` every 15 minutes during LSE hours (`*/15 8-16 * * 1-5`) via `net.http_post` to the Edge Function URL with `Authorization: Bearer <SERVICE_ROLE_KEY>` read from Vault/settings.
+* Schedule `sync-market-prices` every 15 minutes during LSE hours (`*/15 8-16 * * 1-5`) via `net.http_post`, reading the Edge Function URL and `SERVICE_ROLE_KEY` from `vault.decrypted_secrets` (never hardcode keys in SQL).
 
 ## 3. Phase 2: Edge Function (`supabase/functions/sync-market-prices/`)
 
@@ -209,8 +226,8 @@ Create `v_current_holdings` with `WITH (security_invoker = true)`:
 * **Auth:** Accept either Service Role header (cron) OR authenticated user JWT with role `admin` or `household_viewer` (manual refresh). Enforce a 60-second cooldown on manual refresh by checking `MAX(fetched_at)` in `instrument_prices`.
 * **Cadence Routing:**
   * `MANUAL`: Skip.
-  * `DAILY_NAV`: Skip if latest `fetched_at` < 12 hours ago (unless `{ force: true }` in body).
-  * `INTRADAY_15M`: Fetch delayed quote via `MARKET_DATA_API_URL` / `MARKET_DATA_API_KEY` env vars (default adapter: Yahoo Finance v8 chart endpoint `https://query1.finance.yahoo.com/v8/finance/chart/{ticker}` with `LON:` mapped to `.L` suffix). Multiply by `price_scale`.
+  * `DAILY_NAV`: Skip if latest `fetched_at` < 12 hours ago (unless `{ force: true }` in body). Fetch via `FUND_NAV_API_URL` if configured, else attempt Yahoo Finance using `ticker`/`isin`; if an OEIC ISIN (e.g. `GB00B8XYYQ86`) returns no quote, record a warning in `errors` and leave the existing/manual price intact.
+  * `INTRADAY_15M`: Fetch delayed quote via `MARKET_DATA_API_URL` / `MARKET_DATA_API_KEY` env vars (default adapter: Yahoo Finance v8 chart endpoint `https://query1.finance.yahoo.com/v8/finance/chart/{ticker}` with `LON:` mapped to `.L` suffix). Always multiply raw quote by explicit `instruments.price_scale` (e.g. `0.01` for pence-quoted `GBp` tickers, `1` for `GBP`) so scaling is deterministic.
   * `GILT_FEED`: Call `getUkYieldCurve(supabase, force)` from `./giltPricer.ts` **once per batch**. For each `GILT_FEED` instrument with `maturity_date` and `coupon_rate`, compute `price_gbp = estimateGiltPrice(inst.maturity_date, inst.coupon_rate, curve)` and bulk-insert into `instrument_prices` with `source = curveResult.source`.
 * **Error Isolation:** Wrap each instrument (and the gilt batch) in `try/catch`. Never insert `NULL`/`NaN`. Return JSON `{ updated_count, skipped_count, errors, timestamp }` with CORS headers.
 
@@ -383,12 +400,16 @@ Export:
 Export:
 
 1. `projectRunway(params)`:
-   * `params`: `{ workingCapitalGbp, pensionGbp, pensionAccessYearOffset, horizonYears, realReturnPct, baseAnnualSpendGbp, cashflowEvents }`.
-   * Loops `t = 0 .. horizonYears`: computes `netExternal = SUM(income) - SUM(expense)` for active events in `currentYear + t`; draws `MAX(0, baseAnnualSpendGbp - netExternal)` from Working Capital first, then Pension once `t >= pensionAccessYearOffset`; compounds remaining balances by `(1 + realReturnPct / 100)`.
-   * Returns `{ years: [{ year, wcBalance, pensionBalance, totalBalance, drawdown }], bridgeShortfall: boolean, terminalWealth: number }`.
+   * `params`: `{ workingCapitalGbp, pensionGbp, currentAge, pensionAccessAge, horizonYears, realReturnPct, baseAnnualSpendGbp, nonDiscretionarySpendGbp = 40000, taperStartAge = 65, discretionaryTaperPct = 1.5, discretionaryFloorPct = 50, pensionTaxRatePct = 15, cashflowEvents }`.
+   * Loops `t = 0 .. horizonYears` (`age = currentAge + t`):
+     * **Target spend with age taper:** If `age < taperStartAge` (or `discretionaryTaperPct === 0`), `targetSpend = baseAnnualSpendGbp`; else `discretionary = MAX(0, baseAnnualSpendGbp - nonDiscretionarySpendGbp)` and `targetSpend = MIN(baseAnnualSpendGbp, nonDiscretionarySpendGbp) + MAX(discretionary * (1 - discretionaryTaperPct / 100)^(age - taperStartAge), discretionary * (discretionaryFloorPct / 100))`.
+     * **External cashflows:** `netExternal = SUM(income) - SUM(expense)` for active events in `currentYear + t`; `netDrawNeeded = MAX(0, targetSpend - netExternal)`.
+     * **Two-horizon drawdown & pension tax:** Draw from `wcBalance` first. If `age < pensionAccessAge` and `netDrawNeeded > wcBalance`, set `bridgeShortfall = true` (do not touch pension). Once `age >= pensionAccessAge`, draw any remainder from `pensionBalance` grossed up by `1 / (1 - pensionTaxRatePct / 100)`.
+     * Compound remaining positive balances by `(1 + realReturnPct / 100)`.
+   * Returns `{ years: [{ year, age, targetSpend, wcBalance, pensionBalance, totalBalance, drawdown }], bridgeShortfall: boolean, terminalWealth: number }`.
 2. `solveMaxSafeSpend(params, targetTerminalWealth = 0)`:
-   * 25-iteration binary search on `baseAnnualSpendGbp` (`[0, 500000]`) using `projectRunway`.
-   * Returns `{ maxAnnualSpendGbp, maxMonthlySpendGbp, initialWithdrawalRatePct }`.
+   * 25-iteration binary search on `baseAnnualSpendGbp` (`[0, 500000]`) using `projectRunway`, requiring **both** `!result.bridgeShortfall` **and** `result.terminalWealth >= targetTerminalWealth` for a candidate spend to be feasible.
+   * Returns `{ maxAnnualSpendGbp, maxMonthlySpendGbp, initialWithdrawalRatePct, bindingConstraint: 'bridge' | 'lifetime' }`.
 
 ## 5. Phase 4: Vanilla Frontend Architecture
 
@@ -409,13 +430,13 @@ Export:
 
 1. **`dashboard.js`**: Total Net Worth, Daily Change (£ / %), Price Freshness pill + "Refresh Prices" button, Pot summary cards, and Asset Class breakdown donut (Chart.js).
 2. **`holdings.js`**: Filterable table (Pot, Broker, Holder, Wrapper, Asset Class) reading `v_current_holdings`, amber badge for `is_override_active` or stale prices (>30m during market hours), plus "Export CSV" button.
-3. **`ledger.js`**: Chronological `transactions` table + "Export CSV" + Admin "Add Transaction" modal.
+3. **`ledger.js`**: Chronological `transactions` table + "Export CSV" + Admin "Add Transaction" modal (auto-negating `quantity` on `SELL`, `WITHDRAWAL`, `TRANSFER_OUT`, and `FEE` so Admins enter positive magnitudes).
 4. **`rebalance.js`**: Scope selector (`Combined` / `Working Capital` / `Pensions`), target vs. actual progress bars with drift £/%, and Wrapper-Aware Trade Ticket table.
-5. **`spending.js`**: Live sliders (Base Annual Spend, Real Return %, Horizon Years) bound to `requestAnimationFrame`/input events updating KPIs (`Safe Monthly Spend`, `Safe Annual Spend`, `Bridge Status`, `Terminal Wealth`) and a Chart.js stacked area runway chart, plus editable Cashflow Events list and Admin "Save Scenario" button.
+5. **`spending.js`**: Live sliders (Base Annual Spend, Real Return %, Horizon Years) plus compact inputs for Pension Tax % and Age-65 Discretionary Taper bound to `requestAnimationFrame`/input events updating KPIs (`Safe Monthly Spend`, `Safe Annual Spend`, `Bridge Status`, `Binding Constraint`, `Terminal Wealth`) and a Chart.js stacked area runway chart, plus editable Cashflow Events list and Admin "Save Scenario" button.
 
 ## 6. Acceptance Criteria (Verify Once Per Phase)
 
-1. **RLS:** `pot_viewer` gets 0 rows from `spending_scenarios`, `allocation_targets`, and unassigned pots; `household_viewer` cannot `INSERT/UPDATE/DELETE`.
-2. **Pricing:** `sync-market-prices` scales GBX→GBP cleanly, caches the FT UK yield curve in `yield_curve_cache`, and falls back to the cached curve on FT failure without writing `NULL`.
-3. **Engines:** `rebalance.js` prioritizes `ISA`/`SIPP` over `GIA`; `spending.js` binary search converges and updates Chart.js smoothly.
+1. **RLS:** `pot_viewer` gets 0 rows from `spending_scenarios`, `allocation_targets`, and unassigned pots/accounts/transactions; `household_viewer` cannot `INSERT/UPDATE/DELETE`.
+2. **Pricing:** `sync-market-prices` scales GBX→GBP cleanly via `price_scale`, caches the FT UK yield curve in `yield_curve_cache`, and falls back to the cached curve on FT failure (or logs OEIC warnings) without writing `NULL`.
+3. **Engines:** `rebalance.js` prioritizes `ISA`/`SIPP` over `GIA`; `spending.js` binary search respects both the Working Capital bridge and lifetime horizon (with pension tax haircut & age-65 taper) and updates Chart.js smoothly.
 4. **Hosting:** Static files run directly on GitHub Pages with zero console errors and mandatory TOTP MFA gate.

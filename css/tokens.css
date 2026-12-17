@@ -1,0 +1,38 @@
+/* Design Tokens — Private Wealth Aesthetic */
+:root {
+  --bg-canvas: #0b1120;
+  --bg-surface: #111827;
+  --bg-surface-elevated: #1e293b;
+  --bg-input: #0f172a;
+  --border-subtle: #1f2937;
+  --border-strong: #334155;
+
+  --text-primary: #f8fafc;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+
+  --accent-primary: #38bdf8;
+  --accent-primary-hover: #0ea5e9;
+  --accent-gold: #f59e0b;
+  --accent-positive: #10b981;
+  --accent-negative: #ef4444;
+  --accent-warning-bg: rgba(245, 158, 11, 0.14);
+  --accent-positive-bg: rgba(16, 185, 129, 0.14);
+  --accent-negative-bg: rgba(239, 68, 68, 0.14);
+  --accent-info-bg: rgba(56, 189, 248, 0.14);
+
+  --chart-equity: #38bdf8;
+  --chart-fixed: #818cf8;
+  --chart-cash: #10b981;
+  --chart-property: #f59e0b;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --shadow-card: 0 4px 20px rgba(0, 0, 0, 0.25);
+
+  --sidebar-width: 248px;
+}
