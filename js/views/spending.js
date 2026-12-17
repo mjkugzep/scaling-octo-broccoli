@@ -168,15 +168,55 @@ export async function renderSpendingView(root, ctx) {
     tbody.innerHTML = state.cashflowEvents
       .map(
         (ev, idx) => `
-        <tr>
-          <td>${escapeHtml(ev.label || "Event")}</td>
-          <td><span class="badge ${ev.type === "expense" ? "badge-negative" : "badge-positive"}">${escapeHtml(ev.type || "income")}</span></td>
-          <td class="mono">${escapeHtml(ev.start_year)} – ${escapeHtml(ev.end_year)}</td>
-          <td class="text-right mono">${escapeHtml(formatGBP(ev.amount_gbp, true))}/yr</td>
-          <td class="text-right"><button type="button" class="btn btn-ghost btn-sm remove-ev-btn" data-idx="${idx}">Remove</button></td>
+        <tr data-idx="${idx}">
+          <td>
+            <input class="input ev-edit-label" type="text" value="${escapeHtml(ev.label || "")}" style="width:100%;min-width:160px;" aria-label="Event label" />
+          </td>
+          <td>
+            <select class="select ev-edit-type" aria-label="Event type">
+              <option value="income" ${ev.type !== "expense" ? "selected" : ""}>Income</option>
+              <option value="expense" ${ev.type === "expense" ? "selected" : ""}>Expense</option>
+            </select>
+          </td>
+          <td>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <input class="input mono ev-edit-start" type="number" value="${escapeHtml(ev.start_year)}" style="width:88px;" aria-label="Start year" />
+              <span class="text-muted">–</span>
+              <input class="input mono ev-edit-end" type="number" value="${escapeHtml(ev.end_year)}" style="width:88px;" aria-label="End year" />
+            </div>
+          </td>
+          <td class="text-right">
+            <input class="input mono text-right ev-edit-amount" type="number" step="100" value="${escapeHtml(ev.amount_gbp)}" style="width:120px;" aria-label="Annual amount GBP" />
+          </td>
+          <td class="text-right">
+            <button type="button" class="btn btn-ghost btn-sm remove-ev-btn" data-idx="${idx}">Remove</button>
+          </td>
         </tr>`
       )
       .join("");
+
+    tbody.querySelectorAll("tr[data-idx]").forEach((tr) => {
+      const idx = Number(tr.dataset.idx);
+      tr.querySelector(".ev-edit-label")?.addEventListener("input", (e) => {
+        state.cashflowEvents[idx].label = e.target.value;
+      });
+      tr.querySelector(".ev-edit-type")?.addEventListener("change", (e) => {
+        state.cashflowEvents[idx].type = e.target.value;
+        scheduleUpdate();
+      });
+      tr.querySelector(".ev-edit-start")?.addEventListener("input", (e) => {
+        state.cashflowEvents[idx].start_year = Number(e.target.value) || 0;
+        scheduleUpdate();
+      });
+      tr.querySelector(".ev-edit-end")?.addEventListener("input", (e) => {
+        state.cashflowEvents[idx].end_year = Number(e.target.value) || 0;
+        scheduleUpdate();
+      });
+      tr.querySelector(".ev-edit-amount")?.addEventListener("input", (e) => {
+        state.cashflowEvents[idx].amount_gbp = Number(e.target.value) || 0;
+        scheduleUpdate();
+      });
+    });
 
     tbody.querySelectorAll(".remove-ev-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
