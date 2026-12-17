@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Family Portfolio &amp; Drawdown Platform</title>
+  <link rel="stylesheet" href="css/tokens.css" />
+  <link rel="stylesheet" href="css/app.css" />
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+</head>
+<body>
+  <div id="app-shell" class="app-shell">
+    <aside id="sidebar" class="sidebar hidden" aria-label="Primary Navigation">
+      <div class="brand">
+        <div class="brand-mark">FP</div>
+        <div>
+          <div class="brand-title">Family Portfolio</div>
+          <div class="brand-sub">Private Wealth &amp; Runway</div>
+        </div>
+      </div>
+      <nav id="nav-links" class="nav-links"></nav>
+      <div class="sidebar-footer">
+        <div id="user-badge" class="user-badge"></div>
+        <button id="signout-btn" type="button" class="btn btn-ghost btn-sm btn-block">Sign Out</button>
+      </div>
+    </aside>
+
+    <main id="main-content" class="main-content">
+      <div id="view-root" class="view-root">
+        <div class="loading-state">Loading secure session…</div>
+      </div>
+    </main>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+  <div id="modal-root" class="modal-backdrop hidden" role="dialog" aria-modal="true"></div>
+
+  <script type="module" src="js/router.js"></script>
+</body>
+</html>
