@@ -17,6 +17,7 @@ const ROUTES = {
 };
 
 let currentCleanup = null;
+let navSeq = 0;
 
 function renderNavigation(profile, activeHash) {
   const sidebar = document.getElementById("sidebar");
@@ -45,6 +46,7 @@ function renderNavigation(profile, activeHash) {
 }
 
 export async function navigate() {
+  const mySeq = ++navSeq;
   const root = document.getElementById("view-root");
   if (typeof currentCleanup === "function") {
     currentCleanup();
@@ -52,6 +54,7 @@ export async function navigate() {
   }
 
   const ctx = await getAuthContext();
+  if (mySeq !== navSeq) return;
   const rawHash = window.location.hash || "#/dashboard";
 
   // Unconfigured, unauthenticated, or missing AAL2 MFA -> force #/login
@@ -61,7 +64,7 @@ export async function navigate() {
       history.replaceState(null, "", "#/login");
     }
     currentCleanup = await renderLoginView(root, ctx, () => {
-      window.location.hash = "#/dashboard";
+      history.replaceState(null, "", "#/dashboard");
       navigate();
     });
     return;

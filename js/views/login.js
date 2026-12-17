@@ -69,6 +69,9 @@ export async function renderLoginView(root, ctx, onVerified) {
   }
 
   const verifiedTotp = (factorsData?.totp || []).find((f) => f.status === "verified");
+  const unverifiedTotps = (factorsData?.all || factorsData?.totp || []).filter(
+    (f) => f.factor_type === "totp" && f.status === "unverified"
+  );
 
   if (verifiedTotp) {
     root.innerHTML = `
@@ -113,10 +116,15 @@ export async function renderLoginView(root, ctx, onVerified) {
     return;
   }
 
+  // Clean up any stale unverified TOTP factors before enrolling a fresh one
+  for (const stale of unverifiedTotps) {
+    await supabase.auth.mfa.unenroll({ factorId: stale.id });
+  }
+
   // No verified TOTP factor -> Enroll new TOTP factor with QR code
   const { data: enrollData, error: enrollErr } = await supabase.auth.mfa.enroll({
     factorType: "totp",
-    friendlyName: "Family Portfolio Authenticator",
+    friendlyName: `Family Portfolio (${Date.now().toString(36)})`,
   });
 
   if (enrollErr || !enrollData) {
