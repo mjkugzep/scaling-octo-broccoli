@@ -116,26 +116,47 @@ Deno.serve(async (req: Request) => {
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
-  if (!supabaseUrl || !serviceRoleKey) {
+  const secretKeysRaw = Deno.env.get("SUPABASE_SECRET_KEYS");
+  let secretKeyValues: string[] = [];
+  if (secretKeysRaw) {
+    try {
+      const parsed = JSON.parse(secretKeysRaw);
+      if (parsed && typeof parsed === "object") {
+        secretKeyValues = Object.values(parsed).filter((v): v is string => typeof v === "string" && v.length > 0);
+      }
+    } catch {
+      // Ignore malformed JSON
+    }
+  }
+  const privilegedKey = secretKeyValues[0] || serviceRoleKey;
+  if (!supabaseUrl || !privilegedKey) {
     return jsonResponse({ error: "Missing Supabase environment configuration" }, 500);
   }
 
   const authHeader = req.headers.get("Authorization") ?? "";
   const token = authHeader.replace(/^Bearer\s+/i, "").trim();
-  if (!token) {
+  const apiKeyHeader = (req.headers.get("apikey") ?? "").trim();
+  if (!token && !apiKeyHeader) {
     return jsonResponse({ error: "Missing Authorization header" }, 401);
   }
 
-  const adminClient = createClient(supabaseUrl, serviceRoleKey, {
+  const adminClient = createClient(supabaseUrl, privilegedKey, {
     auth: { persistSession: false },
   });
 
-  const isServiceRole = token === serviceRoleKey;
+  const validPrivilegedKeys = new Set<string>([
+    ...secretKeyValues,
+    ...(serviceRoleKey ? [serviceRoleKey] : []),
+  ]);
+  const isServiceRole =
+    (token.length > 0 && validPrivilegedKeys.has(token)) ||
+    (apiKeyHeader.length > 0 && validPrivilegedKeys.has(apiKeyHeader));
   if (!isServiceRole) {
-    if (!anonKey) {
+    const clientKey = anonKey || apiKeyHeader;
+    if (!clientKey || !token) {
       return jsonResponse({ error: "Unauthorized" }, 401);
     }
-    const userClient = createClient(supabaseUrl, anonKey, {
+    const userClient = createClient(supabaseUrl, clientKey, {
       global: { headers: { Authorization: `Bearer ${token}` } },
       auth: { persistSession: false },
     });
