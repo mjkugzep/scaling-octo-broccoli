@@ -40,40 +40,93 @@ export async function renderHoldingsView(root, ctx) {
   }
 
   function openOverrideModal(row) {
+    const isManual = row.pricing_cadence === "MANUAL";
+    const modalTitle = isManual ? "Update Manual Price" : "Manual Price Override";
+    const priceLabel = isManual
+      ? "New Price (GBP)"
+      : "Override Price (GBP) — leave blank to clear override";
+
     openModal(
       `
-      <h2 class="card-title" style="font-size:18px;margin-bottom:6px;">Manual Price Override</h2>
+      <h2 class="card-title" style="font-size:18px;margin-bottom:6px;">${modalTitle}</h2>
       <p class="page-subtitle" style="margin-bottom:16px;">${escapeHtml(row.instrument_name)} (${escapeHtml(row.ticker)})</p>
       <form id="override-form">
         <div class="field">
-          <label for="ov-price">Override Price (GBP) — leave blank to clear override</label>
-          <input id="ov-price" class="input mono" type="number" step="0.000001" value="${row.is_override_active ? row.effective_price_gbp : ""}" placeholder="e.g. 1.0125" />
+          <label for="ov-price">${priceLabel}</label>
+          <input id="ov-price" class="input mono" type="number" step="0.000001" value="${row.is_override_active ? row.effective_price_gbp : ""}" placeholder="e.g. 1.0125" ${isManual ? "required" : ""} />
         </div>
         <div class="field">
-          <label for="ov-reason">Reason</label>
-          <input id="ov-reason" class="input" type="text" value="${escapeHtml(row.manual_override_reason || "")}" placeholder="e.g. Verified broker valuation" />
+          <label for="ov-reason">One-line commentary (required when setting a price)</label>
+          <input id="ov-reason" class="input" type="text" maxlength="200" value="${escapeHtml(row.manual_override_reason || "")}" placeholder="e.g. Zoopla estimate Apr 2026 / Fixed-term maturity balance" />
         </div>
         <div class="toolbar" style="justify-content:flex-end;margin-top:16px;">
           <button type="button" id="ov-cancel" class="btn btn-ghost">Cancel</button>
-          <button type="submit" class="btn btn-primary">Save Override</button>
+          <button type="submit" class="btn btn-primary">${isManual ? "Save Price" : "Save Override"}</button>
         </div>
-      </form>`,
+      </form>
+      <div class="valuation-history">
+        <h3 class="valuation-history-title">Recent Valuation History</h3>
+        <div id="ov-history-body" class="text-muted" style="font-size:12px;">Loading history…</div>
+      </div>`,
       (modalEl, close) => {
         modalEl.querySelector("#ov-cancel").addEventListener("click", close);
+
+        // Load last 5 manual valuation history rows
+        (async () => {
+          const historyEl = modalEl.querySelector("#ov-history-body");
+          const { data: hist, error: histErr } = await supabase
+            .from("manual_valuation_history")
+            .select("old_price_gbp, new_price_gbp, commentary, changed_at")
+            .eq("instrument_id", row.instrument_id)
+            .order("changed_at", { ascending: false })
+            .limit(5);
+
+          if (!historyEl) return;
+          if (histErr) {
+            historyEl.textContent = "Could not load history.";
+            return;
+          }
+          if (!hist || hist.length === 0) {
+            historyEl.textContent = "No manual price changes recorded yet.";
+            return;
+          }
+          historyEl.innerHTML = `<ul class="valuation-history-list">${hist
+            .map((h) => {
+              const oldStr = h.old_price_gbp !== null ? formatGBP(h.old_price_gbp) : "—";
+              const newStr = h.new_price_gbp !== null ? formatGBP(h.new_price_gbp) : "Cleared";
+              return `
+                <li class="valuation-history-item">
+                  <div class="valuation-history-meta">
+                    <span class="mono"><strong>${escapeHtml(oldStr)} → ${escapeHtml(newStr)}</strong></span>
+                    <span class="text-muted">${escapeHtml(formatDateTime(h.changed_at))}</span>
+                  </div>
+                  <div>${escapeHtml(h.commentary || "")}</div>
+                </li>`;
+            })
+            .join("")}</ul>`;
+        })();
+
         modalEl.querySelector("#override-form").addEventListener("submit", async (e) => {
           e.preventDefault();
           const rawVal = modalEl.querySelector("#ov-price").value.trim();
           const reason = modalEl.querySelector("#ov-reason").value.trim();
+
+          if (rawVal && !reason) {
+            showToast("Please enter a one-line commentary for this price change.", "error");
+            modalEl.querySelector("#ov-reason").focus();
+            return;
+          }
+
           const updatePayload = rawVal
             ? {
                 manual_price_override: Number(rawVal),
-                manual_override_reason: reason || "Manual override",
+                manual_override_reason: reason,
                 manual_override_at: new Date().toISOString(),
               }
             : {
                 manual_price_override: null,
-                manual_override_reason: null,
-                manual_override_at: null,
+                manual_override_reason: reason || "Manual override cleared",
+                manual_override_at: new Date().toISOString(),
               };
 
           const { error } = await supabase
@@ -85,7 +138,7 @@ export async function renderHoldingsView(root, ctx) {
             showToast(error.message, "error");
             return;
           }
-          showToast(rawVal ? "Price override saved" : "Price override cleared", "success");
+          showToast(rawVal ? "Price updated & logged" : "Price override cleared & logged", "success");
           close();
           await fetchHoldings();
           render();
@@ -164,7 +217,7 @@ export async function renderHoldingsView(root, ctx) {
                           : `<span class="badge badge-positive">${escapeHtml(r.price_source || "OK")}</span>`;
 
                         return `
-                          <tr>
+                          <tr class="holding-row" data-asset-class="${escapeHtml(r.asset_class || "")}">
                             <td>
                               <strong>${escapeHtml(r.instrument_name)}</strong>
                               <div class="text-muted mono" style="font-size:11px;">${escapeHtml(r.ticker)}</div>
@@ -176,7 +229,7 @@ export async function renderHoldingsView(root, ctx) {
                             </td>
                             <td><span class="badge badge-neutral">${escapeHtml(r.holder_code)}</span></td>
                             <td><span class="badge badge-info">${escapeHtml(r.wrapper)}</span></td>
-                            <td>${escapeHtml(r.asset_class)}</td>
+                            <td><span class="badge badge-asset-${escapeHtml(r.asset_class || "neutral")}" title="${escapeHtml(ASSET_CLASS_LABELS[r.asset_class] || r.asset_class || "")}">${escapeHtml(r.asset_class)}</span></td>
                             <td class="text-right mono">${Number(r.total_quantity).toLocaleString("en-GB", { maximumFractionDigits: 4 })}</td>
                             <td class="text-right mono">${escapeHtml(formatGBP(r.effective_price_gbp))}</td>
                             <td class="text-right mono"><strong>${escapeHtml(formatGBP(r.market_value_gbp, true))}</strong></td>
@@ -184,7 +237,7 @@ export async function renderHoldingsView(root, ctx) {
                             <td>${statusBadge}</td>
                             ${
                               isAdmin
-                                ? `<td><button class="btn btn-ghost btn-sm override-btn" data-id="${escapeHtml(r.instrument_id)}">Override</button></td>`
+                                ? `<td><button class="btn btn-ghost btn-sm override-btn" data-id="${escapeHtml(r.instrument_id)}">${r.pricing_cadence === "MANUAL" ? "Update Price" : "Override"}</button></td>`
                                 : ""
                             }
                           </tr>`;
