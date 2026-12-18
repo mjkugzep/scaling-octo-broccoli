@@ -42,7 +42,7 @@ function mapTickerForYahoo(ticker: string): string {
 }
 
 async function fetchYahooQuote(symbol: string, priceScale: number): Promise<QuoteResult> {
-  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=2d`;
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=1d`;
   const res = await fetch(url, {
     headers: {
       "User-Agent": "Mozilla/5.0 (compatible; FamilyPortfolioSync/1.0)",
