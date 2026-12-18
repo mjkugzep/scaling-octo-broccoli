@@ -25,6 +25,14 @@
   --chart-fixed: #818cf8;
   --chart-cash: #10b981;
   --chart-property: #f59e0b;
+  --chart-equity-bg: rgba(56, 189, 248, 0.08);
+  --chart-equity-bg-hover: rgba(56, 189, 248, 0.15);
+  --chart-fixed-bg: rgba(129, 140, 248, 0.08);
+  --chart-fixed-bg-hover: rgba(129, 140, 248, 0.15);
+  --chart-cash-bg: rgba(16, 185, 129, 0.08);
+  --chart-cash-bg-hover: rgba(16, 185, 129, 0.15);
+  --chart-property-bg: rgba(245, 158, 11, 0.08);
+  --chart-property-bg-hover: rgba(245, 158, 11, 0.15);
 
   --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;

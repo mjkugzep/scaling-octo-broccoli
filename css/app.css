@@ -333,6 +333,69 @@ tr:hover td {
   background: rgba(255, 255, 255, 0.02);
 }
 
+/* Holdings Row Color-Coding by Asset Class */
+tr.holding-row td:first-child {
+  border-left: 3px solid transparent;
+}
+
+tr.holding-row[data-asset-class="E"] td { background: var(--chart-equity-bg); }
+tr.holding-row[data-asset-class="E"]:hover td { background: var(--chart-equity-bg-hover); }
+tr.holding-row[data-asset-class="E"] td:first-child { border-left-color: var(--chart-equity); }
+
+tr.holding-row[data-asset-class="T"] td { background: var(--chart-fixed-bg); }
+tr.holding-row[data-asset-class="T"]:hover td { background: var(--chart-fixed-bg-hover); }
+tr.holding-row[data-asset-class="T"] td:first-child { border-left-color: var(--chart-fixed); }
+
+tr.holding-row[data-asset-class="C"] td { background: var(--chart-cash-bg); }
+tr.holding-row[data-asset-class="C"]:hover td { background: var(--chart-cash-bg-hover); }
+tr.holding-row[data-asset-class="C"] td:first-child { border-left-color: var(--chart-cash); }
+
+tr.holding-row[data-asset-class="P"] td { background: var(--chart-property-bg); }
+tr.holding-row[data-asset-class="P"]:hover td { background: var(--chart-property-bg-hover); }
+tr.holding-row[data-asset-class="P"] td:first-child { border-left-color: var(--chart-property); }
+
+/* Asset Class Badges (matching pie chart colors) */
+.badge-asset-E { background: rgba(56, 189, 248, 0.18); color: var(--chart-equity); }
+.badge-asset-T { background: rgba(129, 140, 248, 0.18); color: var(--chart-fixed); }
+.badge-asset-C { background: rgba(16, 185, 129, 0.18); color: var(--chart-cash); }
+.badge-asset-P { background: rgba(245, 158, 11, 0.18); color: var(--chart-property); }
+
+/* Valuation History List in Modal */
+.valuation-history {
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+.valuation-history-title {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+  margin: 0 0 10px;
+}
+.valuation-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.valuation-history-item {
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  font-size: 12px;
+}
+.valuation-history-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 3px;
+}
+
 /* Progress / Drift Bars */
 .drift-row {
   margin-bottom: 16px;
